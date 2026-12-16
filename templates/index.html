@@ -1242,6 +1242,8 @@ function filterGKSearch(){
 // FIX: admin changes now properly clear cache and re-render all pages
 async function selectPlayer(playerId){
   if(!activeSearch)return;
+  if(!await okToChangeSquadNow()){closeSearch();return;}
+  if(!activeSearch)return;
   const{teamId,posKey}=activeSearch;closeSearch();
   // Optimistic local update
   const team=TEAMS.find(t=>t.id===teamId);if(!team)return;
@@ -1272,6 +1274,8 @@ async function selectPlayer(playerId){
 }
 
 async function selectGKClub(clubName){
+  if(!activeSearch)return;
+  if(!await okToChangeSquadNow()){closeSearch();return;}
   if(!activeSearch)return;
   const{teamId,slot}=activeSearch;closeSearch();
   const team=TEAMS.find(t=>t.id===teamId);if(!team)return;
@@ -1367,26 +1371,41 @@ function useRecentOrder(reverse){
   draftOrderBuilder=reverse?[...draftData.recent.order].reverse():[...draftData.recent.order];
   renderDraft();
 }
-// Squad changes made after a GW's deadline but before it locks would leak into that GW's saved
-// score (this is what skewed GW3). Before a draft starts, lock anything that is ready and
-// return any GW that has begun but still isn't locked.
-async function unlockedStartedGWs(){
-  const[boot,saved]=await Promise.all([apiFetch('/api/bootstrap'),apiFetch('/api/squads')]);
-  if(!boot.events?.length)throw new Error('No gameweek data');
-  boot.events.forEach(e=>{gwEvents[e.id]=e;});
-  applySquadOverrides(saved.squads,saved.gk_clubs);
-  lockedGWs=new Set(saved.locked_gws||[]);voidGWs=new Set(saved.void_gws||[]);gwSnapshots=saved.snapshots||{};
-  const open=boot.events.filter(e=>new Date(e.deadline_time)<new Date()&&!lockedGWs.has(e.id)&&!voidGWs.has(e.id)).map(e=>e.id);
-  for(const gw of open){if(shouldBeLocked(gw)){await loadGWData(gw);await checkAndSnapshotGW(gw);}}
-  return open.filter(gw=>!lockedGWs.has(gw));
+// League rule: drafts only happen BETWEEN gameweeks. From a GW's deadline until it locks, squad
+// changes would leak into that GW's saved score (this skewed GW3 and GW10), so draft picks are
+// blocked and Team Admin / pick corrections need an explicit OK.
+function startedUnlockedGWs(){
+  return Object.values(gwEvents).filter(e=>e.deadline_time&&new Date(e.deadline_time)<new Date()&&!lockedGWs.has(e.id)&&!voidGWs.has(e.id)).map(e=>e.id);
+}
+// Same, but refreshed from the server first, locking any GW that is ready. If FPL is down (it
+// often is around deadlines) the deadlines already loaded with the page are used instead.
+async function refreshStartedUnlockedGWs(){
+  try{
+    const saved=await apiFetch('/api/squads');
+    applySquadOverrides(saved.squads,saved.gk_clubs);
+    lockedGWs=new Set(saved.locked_gws||[]);voidGWs=new Set(saved.void_gws||[]);
+    gwSnapshots=saved.snapshots||{};scoreOverrides=saved.overrides||{};
+    if(startedUnlockedGWs().length){
+      const boot=await apiFetch('/api/bootstrap');
+      boot.events?.forEach(e=>{gwEvents[e.id]=e;});
+      for(const gw of startedUnlockedGWs()){if(shouldBeLocked(gw)){await loadGWData(gw);await checkAndSnapshotGW(gw);}}
+    }
+  }catch(e){console.warn('Lock check failed, using loaded deadlines:',e);}
+  return startedUnlockedGWs();
+}
+const gwList=gws=>gws.map(g=>'GW'+g).join(', ');
+async function draftBlocked(){
+  const gws=await refreshStartedUnlockedGWs();
+  if(gws.length)alert(`${gwList(gws)} is under way. Drafts only run between gameweeks, so picks reopen once its bonus points are confirmed and it locks.`);
+  return gws.length>0;
+}
+async function okToChangeSquadNow(){
+  const gws=await refreshStartedUnlockedGWs();
+  return !gws.length||confirm(`${gwList(gws)} is under way. This change WILL affect its score.\n\nOnly continue if you are fixing a mistake. For a trade or draft pick, wait until it locks.\n\nContinue?`);
 }
 
 async function startDraft(){
-  let waiting=null;
-  try{waiting=await unlockedStartedGWs();}catch(e){console.warn('Lock check failed:',e);}
-  const warn=waiting===null?'Could not check whether the last gameweek is locked. If it is not, draft picks will change its scores.'
-    :waiting.length?`GW${waiting.join(', GW')} is not locked yet (FPL has not confirmed bonus points). Draft picks made now WILL change its scores.`:'';
-  if(warn&&!confirm(warn+'\n\nStart the draft anyway?'))return;
+  if(await draftBlocked())return;
   const pin=prompt('Commissioner PIN to start the draft:');
   if(pin===null)return;
   try{
@@ -1410,7 +1429,9 @@ function renderActiveDraft(session){
     ?`<div class="draft-banner"><div class="draft-banner-label">Now picking</div><div class="draft-banner-team">${draftTeam(activePick.team_id)?.name||'?'}</div><div class="draft-banner-manager">${draftTeam(activePick.team_id)?.manager||''}</div></div>`
     :`<div class="draft-banner done"><div class="draft-banner-label">All picks in</div><div class="draft-banner-team">Ready to close out</div></div>`;
   const rows=session.picks.map(p=>renderDraftPickRow(p,p.id===activePick?.id)).join('');
-  return`${banner}${draftNoteHtml(session)}
+  const live=startedUnlockedGWs();
+  const paused=live.length?`<div class="draft-note">⏸ Draft paused: ${gwList(live)} is under way. Picks reopen once it locks.</div>`:'';
+  return`${banner}${paused}${draftNoteHtml(session)}
     <div class="draft-setup-actions"><button class="draft-btn draft-btn-danger" onclick="endDraft()">End Draft</button></div>
     ${rows}`;
 }
@@ -1531,6 +1552,8 @@ function filterDraftGKSearch(){
 
 async function selectDraftPlayer(playerId){
   if(!draftSearchActive)return;
+  if(draftSearchActive.mode==='override'?!await okToChangeSquadNow():await draftBlocked()){closeDraftSearch();renderDraft();return;}
+  if(!draftSearchActive)return;
   const{posKey,mode}=draftSearchActive;
   const activePick=draftData.active.picks.find(p=>p.status==='active');
   const pick=mode==='turn'?activePick:draftData.active.picks.find(p=>p.id===draftEditContext.pickId);
@@ -1553,6 +1576,8 @@ async function selectDraftPlayer(playerId){
   if(currentPage==='admin')renderAdmin();
 }
 async function selectDraftGKClub(clubName){
+  if(!draftSearchActive)return;
+  if(draftSearchActive.mode==='override'?!await okToChangeSquadNow():await draftBlocked()){closeDraftSearch();renderDraft();return;}
   if(!draftSearchActive)return;
   const{slot,mode}=draftSearchActive;
   const activePick=draftData.active.picks.find(p=>p.status==='active');
