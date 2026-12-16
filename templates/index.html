@@ -515,6 +515,13 @@ function getTeamGWScore(teamId,gw){
   return bestXI(team).total;
 }
 
+// The team as it stood for a given GW. Once a GW is locked its saved squad is used, so later
+// drafts, trades and Team Admin edits can never change how a finished GW is displayed.
+function teamForGW(team,gw){
+  const sq=lockedGWs.has(gw)&&gwSnapshots[gw]?.[team.id]?.squad;
+  return sq?{...team,gk:sq.gk,def:sq.def,mid:sq.mid,fwd:sq.fwd}:team;
+}
+
 // ── FINALS BRACKET (GW36-38) ───────────────────────────────────────────────────
 // Auto-generates finals fixtures from real results. Nothing here is hardcoded —
 // once a stage completes, the next stage's matchup is computed fresh every render.
@@ -689,7 +696,7 @@ function updateGWNav(){
   document.getElementById('gwNum').textContent='GW'+selectedGW;
   const ev=gwEvents[selectedGW];
   const locked=lockedGWs.has(selectedGW)||!!HISTORICAL[selectedGW];
-  let sub=voidGWs.has(selectedGW)?'void · no result':ev?.is_current?'LIVE':locked?'locked':ev?.finished?'final':ev?.is_next?'upcoming':'';
+  let sub=voidGWs.has(selectedGW)?'void · no result':locked?'locked':ev?.is_current?'LIVE':ev?.finished?'final':ev?.is_next?'upcoming':'';
   if(selectedGW===defaultGW&&!sub)sub='latest';
   document.getElementById('gwSubLabel').textContent=sub;
   document.getElementById('gwPrev').disabled=selectedGW<=minGW;
@@ -833,8 +840,13 @@ function renderMatchups(){
   const html=fixtures.map((m,i)=>{
     const home=TEAMS.find(t=>t.id===m.home),away=TEAMS.find(t=>t.id===m.away);
     let hScore,aScore,hXI=null,aXI=null;
-    if(isLocked&&!gwEvents[selectedGW]?.is_current){
+    if(isLocked){
+      // Locked scores are final even while FPL still calls this the current GW (it does until
+      // the next deadline). Line-ups come from the saved squad, and are only shown when they
+      // add up to the locked score (they won't after a manual score override).
       hScore=getTeamGWScore(m.home,selectedGW);aScore=getTeamGWScore(m.away,selectedGW);
+      const lockedXI=(t,score)=>{if(!gwSnapshots[selectedGW]?.[t.id]?.squad)return null;const x=bestXI(teamForGW(t,selectedGW));return x.total===score?x:null;};
+      hXI=lockedXI(home,hScore);aXI=lockedXI(away,aScore);
     }else{
       const hr=bestXI(home),ar=bestXI(away);
       hScore=hr.total;aScore=ar.total;hXI=hr;aXI=ar;
@@ -858,9 +870,9 @@ function renderMatchups(){
     };
     const mkGKB=b=>{if(!b)return'';const flag=b.statusId?statusFlag(b.statusId):'';return`<div class="player-row bench"><span class="pos-tag pos-gk">GK</span><span class="player-name">${b.name}${flag}</span><span class="player-pts">${b.pts}</span></div>`;};
     // FIX: show all bench players
-    const mkDetail=(t,r)=>r
+    const mkDetail=(t,r,score)=>r
       ?`<div class="detail-team-header">${t.short} · ${r.total}pts</div>${r.xi.map(p=>mkRow(p)).join('')}<div class="bench-divider">Bench</div>${mkGKB(r.gk.bench)}${r.bench.map(p=>mkRow(p,true)).join('')}`
-      :`<div class="detail-team-header">${t.short}</div><div style="padding:12px;font-size:12px;color:var(--muted);text-align:center">Locked score: ${hScore}</div>`;
+      :`<div class="detail-team-header">${t.short}</div><div style="padding:12px;font-size:12px;color:var(--muted);text-align:center">Locked score: ${score}</div>`;
 
     return`<div class="matchup-card" id="${cid}">
       <div class="card-header" onclick="toggleCard('${cid}')">
@@ -873,7 +885,7 @@ function renderMatchups(){
         <div class="team-side right"><div class="team-name-big">${away.name}</div><div class="team-meta team-manager">${away.manager}</div><div class="team-meta">${aRem}</div></div>
       </div>
       <div class="card-detail ${isOpen?'open':''}" id="detail-${cid}">
-        <div class="detail-inner"><div class="detail-cols"><div>${mkDetail(home,hXI)}</div><div>${mkDetail(away,aXI)}</div></div></div>
+        <div class="detail-inner"><div class="detail-cols"><div>${mkDetail(home,hXI,hScore)}</div><div>${mkDetail(away,aXI,aScore)}</div></div></div>
       </div>
     </div>`;
   }).join('');
@@ -1136,12 +1148,14 @@ function renderLadder(){
 function renderSquads(){
   const posC={GK:'pos-gk',DEF:'pos-def',MID:'pos-mid',FWD:'pos-fwd'};
   const html=TEAMS.map(team=>{
-    const result=bestXI(team);
+    // Lists the CURRENT squad, but a locked GW keeps its locked score and the XI that earned it.
+    const result=bestXI(teamForGW(team,selectedGW));
+    const gwScore=lockedGWs.has(selectedGW)?getTeamGWScore(team.id,selectedGW):result.total;
     const xiIds=new Set(result.xi.filter(p=>p.id!=='gk').map(p=>p.id));
     const startingClub=result.gk.clubName;
     const gkRows=team.gk.map(clubName=>{const isS=clubName===startingClub;const fid=clubNameToId[clubName];const clubGKs=(fid!==undefined?gkScores[fid]:null)||[];const flag=clubGKs[0]?.id?statusFlag(clubGKs[0].id):'';return`<div class="squad-player-row ${isS?'in-xi':'on-bench'}"><div style="display:flex;align-items:center;gap:6px"><span class="pos-tag pos-gk">GK</span><span class="squad-player-name">${clubName}${flag}</span></div></div>`;}).sort((a,b)=>a.includes('in-xi')?-1:1).join('');
     const mkG=(ids,pos,label)=>{const players=ids.map(id=>({id,inXI:xiIds.has(id),name:playerMap[id]?.name??('#'+id),club:playerMap[id]?.teamShort??'',sP:playerMap[id]?.seasonPts??0})).sort((a,b)=>b.sP-a.sP);const rows=players.map(p=>`<div class="squad-player-row ${p.inXI?'in-xi':'on-bench'}"><div style="display:flex;align-items:center;gap:6px"><span class="pos-tag ${posC[pos]}">${pos}</span><span class="squad-player-name">${p.name} <span class="player-club">(${p.club})</span>${statusFlag(p.id)}</span></div><div class="squad-player-right"><span class="squad-season-pts">${p.sP} pts</span></div></div>`).join('');return`<div class="squad-pos-group"><div class="squad-pos-label">${label}</div>${rows}</div>`;};
-    return`<div class="squad-team-card"><div class="squad-team-header"><div><div class="squad-team-name">${team.name}</div><div style="font-size:11px;color:rgba(255,255,255,.6);margin-top:2px">${team.manager}</div></div><div><div class="squad-xi-score">${result.total}</div><div class="squad-xi-label">GW${selectedGW}</div></div></div><div class="squad-players"><div class="squad-pos-group"><div class="squad-pos-label">Goalkeepers</div>${gkRows}</div>${mkG(team.def,'DEF','Defenders')}${mkG(team.mid,'MID','Midfielders')}${mkG(team.fwd,'FWD','Forwards')}</div></div>`;
+    return`<div class="squad-team-card"><div class="squad-team-header"><div><div class="squad-team-name">${team.name}</div><div style="font-size:11px;color:rgba(255,255,255,.6);margin-top:2px">${team.manager}</div></div><div><div class="squad-xi-score">${gwScore}</div><div class="squad-xi-label">GW${selectedGW}</div></div></div><div class="squad-players"><div class="squad-pos-group"><div class="squad-pos-label">Goalkeepers</div>${gkRows}</div>${mkG(team.def,'DEF','Defenders')}${mkG(team.mid,'MID','Midfielders')}${mkG(team.fwd,'FWD','Forwards')}</div></div>`;
   }).join('');
   document.getElementById('squadsBody').innerHTML=html;
 }
@@ -1353,7 +1367,26 @@ function useRecentOrder(reverse){
   draftOrderBuilder=reverse?[...draftData.recent.order].reverse():[...draftData.recent.order];
   renderDraft();
 }
+// Squad changes made after a GW's deadline but before it locks would leak into that GW's saved
+// score (this is what skewed GW3). Before a draft starts, lock anything that is ready and
+// return any GW that has begun but still isn't locked.
+async function unlockedStartedGWs(){
+  const[boot,saved]=await Promise.all([apiFetch('/api/bootstrap'),apiFetch('/api/squads')]);
+  if(!boot.events?.length)throw new Error('No gameweek data');
+  boot.events.forEach(e=>{gwEvents[e.id]=e;});
+  applySquadOverrides(saved.squads,saved.gk_clubs);
+  lockedGWs=new Set(saved.locked_gws||[]);voidGWs=new Set(saved.void_gws||[]);gwSnapshots=saved.snapshots||{};
+  const open=boot.events.filter(e=>new Date(e.deadline_time)<new Date()&&!lockedGWs.has(e.id)&&!voidGWs.has(e.id)).map(e=>e.id);
+  for(const gw of open){if(shouldBeLocked(gw)){await loadGWData(gw);await checkAndSnapshotGW(gw);}}
+  return open.filter(gw=>!lockedGWs.has(gw));
+}
+
 async function startDraft(){
+  let waiting=null;
+  try{waiting=await unlockedStartedGWs();}catch(e){console.warn('Lock check failed:',e);}
+  const warn=waiting===null?'Could not check whether the last gameweek is locked. If it is not, draft picks will change its scores.'
+    :waiting.length?`GW${waiting.join(', GW')} is not locked yet (FPL has not confirmed bonus points). Draft picks made now WILL change its scores.`:'';
+  if(warn&&!confirm(warn+'\n\nStart the draft anyway?'))return;
   const pin=prompt('Commissioner PIN to start the draft:');
   if(pin===null)return;
   try{
