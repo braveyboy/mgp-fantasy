@@ -246,6 +246,7 @@
   .draft-banner-team{font-family:'Bebas Neue',sans-serif;font-size:26px;color:#00ff87;letter-spacing:1px;line-height:1.1;}
   .draft-banner-manager{font-size:12px;color:rgba(255,255,255,.8);margin-top:2px;}
   .draft-banner.done{background:linear-gradient(135deg,#1a6b3f,#0d4a2a);}
+  .draft-note{background:var(--card-alt);border:1px solid var(--border-hi);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px;line-height:1.4;color:var(--navy);}
   .draft-setup-card,.draft-summary-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;box-shadow:var(--shadow);}
   .draft-setup-title{font-family:'Bebas Neue',sans-serif;font-size:16px;color:var(--navy);letter-spacing:1px;margin-bottom:10px;}
   .draft-order-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;background:var(--card-alt);margin-bottom:5px;}
@@ -1363,13 +1364,20 @@ async function startDraft(){
 }
 
 // ── ACTIVE DRAFT ─────────────────────────────────────────────────────────────
+// Commissioner note on a draft (e.g. a trade involving picks), from draft_sessions.note
+function draftNoteHtml(session){
+  if(!session.note)return'';
+  const d=document.createElement('div');d.textContent=session.note;
+  return`<div class="draft-note">🔁 ${d.innerHTML}</div>`;
+}
+
 function renderActiveDraft(session){
   const activePick=session.picks.find(p=>p.status==='active');
   const banner=activePick
     ?`<div class="draft-banner"><div class="draft-banner-label">Now picking</div><div class="draft-banner-team">${draftTeam(activePick.team_id)?.name||'?'}</div><div class="draft-banner-manager">${draftTeam(activePick.team_id)?.manager||''}</div></div>`
     :`<div class="draft-banner done"><div class="draft-banner-label">All picks in</div><div class="draft-banner-team">Ready to close out</div></div>`;
   const rows=session.picks.map(p=>renderDraftPickRow(p,p.id===activePick?.id)).join('');
-  return`${banner}
+  return`${banner}${draftNoteHtml(session)}
     <div class="draft-setup-actions"><button class="draft-btn draft-btn-danger" onclick="endDraft()">End Draft</button></div>
     ${rows}`;
 }
@@ -1438,7 +1446,7 @@ function renderDraftSummary(session,title){
     const overrideCard=(draftEditContext?.mode==='override'&&draftEditContext.pickId===p.id)?renderDraftTurnCard(t,p,'override'):'';
     return`<div class="draft-pick-row"><div class="draft-pick-head"><div class="draft-pick-turn">${p.turn_number}</div><div><div class="draft-pick-team">${t?.name||'#'+p.team_id}</div><div class="draft-pick-mgr">${t?.manager||''}</div></div><div class="draft-pick-status status-${p.status}">${({done:'Done',passed:'Passed'}[p.status])||p.status}</div></div><div class="draft-pick-detail">${draftPickDetailText(p)}${editLink}</div>${overrideCard}</div>`;
   }).join('');
-  return`<div class="draft-summary-card"><div class="draft-setup-title">${title}</div>${rows}</div>`;
+  return`<div class="draft-summary-card"><div class="draft-setup-title">${title}</div>${draftNoteHtml(session)}${rows}</div>`;
 }
 
 // ── DRAFT SEARCH (live turn) ─────────────────────────────────────────────────

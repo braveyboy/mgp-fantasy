@@ -81,8 +81,10 @@ def init_db():
                         id SERIAL PRIMARY KEY,
                         status TEXT NOT NULL DEFAULT 'active',
                         created_at TIMESTAMP DEFAULT NOW(),
-                        ended_at TIMESTAMP
+                        ended_at TIMESTAMP,
+                        note TEXT
                     )""")
+                cur.execute("ALTER TABLE draft_sessions ADD COLUMN IF NOT EXISTS note TEXT")
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS draft_picks (
                         id SERIAL PRIMARY KEY,
@@ -123,7 +125,7 @@ def init_db():
                 gw INTEGER PRIMARY KEY, note TEXT, created_at TEXT DEFAULT (datetime('now')))""")
             conn.execute("""CREATE TABLE IF NOT EXISTS draft_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT NOT NULL DEFAULT 'active',
-                created_at TEXT DEFAULT (datetime('now')), ended_at TEXT)""")
+                created_at TEXT DEFAULT (datetime('now')), ended_at TEXT, note TEXT)""")
             conn.execute("""CREATE TABLE IF NOT EXISTS draft_picks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL,
                 turn_number INTEGER NOT NULL, team_id INTEGER NOT NULL,
@@ -365,6 +367,7 @@ def _draft_session_payload(sess):
     return {
         "id": sess["id"],
         "status": sess["status"],
+        "note": sess.get("note"),
         "created_at": str(sess.get("created_at")) if sess.get("created_at") else None,
         "ended_at": str(sess.get("ended_at")) if sess.get("ended_at") else None,
         "order": [p["team_id"] for p in picks[:n_teams]],
@@ -421,11 +424,11 @@ def _extend_draft_with_next_round(session_id, last_turn_number):
                        (session_id, turn, tid, status))
 
 def build_draft_response():
-    active_row = _row(db_fetchone("SELECT id, status, created_at, ended_at FROM draft_sessions WHERE status='active' ORDER BY id DESC LIMIT 1"))
+    active_row = _row(db_fetchone("SELECT id, status, created_at, ended_at, note FROM draft_sessions WHERE status='active' ORDER BY id DESC LIMIT 1"))
     active = _draft_session_payload(active_row) if active_row else None
     recent = None
     if not active:
-        last_row = _row(db_fetchone("SELECT id, status, created_at, ended_at FROM draft_sessions WHERE status='completed' ORDER BY id DESC LIMIT 1"))
+        last_row = _row(db_fetchone("SELECT id, status, created_at, ended_at, note FROM draft_sessions WHERE status='completed' ORDER BY id DESC LIMIT 1"))
         if last_row:
             recent = _draft_session_payload(last_row)
     return {"active": active, "recent": recent}

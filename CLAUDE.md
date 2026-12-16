@@ -51,8 +51,10 @@ Owner: Josh (non-developer). Claude is developer and operator. Free-tier only: t
 3. Season data into the database (medium). Teams, fixtures and FPL IDs are hardcoded in index.html, so every pre-season needs a code edit. Moving them to Supabase would make rollover a data change.
 4. Server-side protection for write endpoints (medium). The squad/snapshot/override endpoints have no authentication (accepted for a trusted league), and DRAFT_PIN falls back to a default in app.py when the Render env var is unset. Revisit if the site ever opens beyond the league.
 5. Keep-alive resilience (small). cron-job.org pings /api/health every 10 min but cannot wake a sleeping service (it gets an instant 503), so an outage can get it auto-disabled. If that recurs: open the site in a browser, re-enable the job, or switch to a free monitor such as UptimeRobot.
+6. Trades in the app (medium). No trade screen exists. Today Claude records one in Supabase: swap the players' slots in squads; swap team_id on the not-yet-used draft_picks rows; put the summary in draft_sessions.note (shown on the Draft tab). IMPORTANT: later snake rounds, and the "Same as last" order button, are built from round 1's rows, so a round-1-only pick trade must also pre-insert later rounds as 'pending' rows in the ORIGINAL order (done for session 3, rounds 2-4). A proper feature would store the original order separately from who owns each pick.
 
 ## Change log of rule/code gaps closed
+- 2026-12-16: draft_sessions.note added and shown on the Draft tab (first used for the Harrison/Dean trade).
 - 2026-11-01: lock now fires at bonus-confirmed (was: after next GW deadline); finals draws decided by regular-season points-for (was: ladder seed); head-to-head added to ladder tiebreaks; void GW support (void_gws table); dependencies pinned in requirements.txt and Python pinned in .python-version; RLS enabled on all Supabase tables; stale comments fixed.
 
 ## Season rollover checklist
